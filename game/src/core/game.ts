@@ -442,8 +442,10 @@ export class Game {
         savedTraffic: 0, savedDice: 0, sleepTraffic: 0, sleepDice: 0,
         tools: new Array(15).fill(0), cards: [],
         ...(s.nick ? { nick: s.nick } : {}),
+        ...(s.team ? { team: s.team } : {}),
       };
     });
+    if (!link) this.formTeams();
     this.stocks = new Stocks(this);
     this.cards = new Cards(this);
     this.tools = new Tools(this);
@@ -645,15 +647,48 @@ export class Game {
     if (a < 0 || a >= this.players.length || b < 0 || b >= this.players.length || a === b) return;
     const p = this.players[a];
     if (delta < 0 && p.hostility[b] === 0) return;
+    if (delta > 0 && this.teammates(a, b)) return; // 組隊: no grudge against a teammate (and the alliance holds)
     p.hostility[b] = Math.max(0, p.hostility[b] + Math.trunc(delta));
     if (delta > 0 && p.ally === b + 1) this.endAlly(p);
   }
 
   endAlly(p: Player) {
     if (!p.ally) return;
+    // 組隊: a team's alliance lasts the whole game; only bankruptcy ends it (formTeams restores it on a comeback)
+    if (!p.bankrupt && this.teammates(p.id, p.ally - 1)) return;
     const q = this.players[p.ally - 1];
     if (q.ally === p.id + 1) { q.ally = 0; q.allyDays = 0; }
     p.ally = 0; p.allyDays = 0;
+  }
+
+  /** 組隊 (team mode): a and b are different players on the same team. */
+  teammates(a: number, b: number): boolean {
+    const p = this.players[a], q = this.players[b];
+    return a !== b && !!p?.team && p.team === q?.team;
+  }
+
+  /** 組隊: whether p has a teammate still in the game (who holds p's one alliance, so 同盟卡 is not for p). */
+  teamLocked(p: Player): boolean {
+    return !!p.team && this.players.some(q => this.teammates(p.id, q.id) && !q.bankrupt);
+  }
+
+  /** 組隊: p and their teammates (p alone in a game without teams). */
+  teamOf(p: Player): Player[] {
+    return p.team ? this.players.filter(q => q.team === p.team) : [p];
+  }
+
+  /**
+   * 組隊: the teammates (two to a team) become allies for the whole game — the 同盟卡's alliance (no toll between them,
+   * their tolls on a street added up and shared, docs/rules/02 §3.7) with no days counting down.
+   */
+  formTeams(): void {
+    for (const p of this.players) {
+      if (!p.team || p.bankrupt) continue;
+      const q = this.players.find(x => this.teammates(p.id, x.id) && !x.bankrupt);
+      if (!q) continue;
+      if (p.ally && p.ally !== q.id + 1) this.endAlly(p); // (a 同盟卡 alliance made while the teammate was out)
+      p.ally = q.id + 1; p.allyDays = 0;
+    }
   }
 
   // ---------------------------------------------------------------- money
@@ -1136,10 +1171,15 @@ export class Game {
       return;
     }
     if (!this.daysLimit && !this.victoryTarget) return;
+    // 組隊: a team counts as one, its members' assets added up (players without a team as before, each alone)
     let best: Player | null = null, bestWealth = 0;
+    const counted = new Set<Player>();
     for (const p of this.living()) {
-      const w = this.wealth(p);
-      if (!best || w > bestWealth) { best = p; bestWealth = w; }
+      if (counted.has(p)) continue;
+      const side = this.teamOf(p).filter(q => q.whoPlays !== 0);
+      side.forEach(q => counted.add(q));
+      const w = side.reduce((t, q) => t + this.wealth(q), 0);
+      if (!best || w > bestWealth) { best = side.reduce((a, b) => (this.wealth(b) > this.wealth(a) ? b : a)); bestWealth = w; }
     }
     if (!best) return;
     const timeUp = this.daysLimit && bestWealth !== 0 && this.daysElapsed >= this.daysLimit;
@@ -1151,9 +1191,12 @@ export class Game {
   *finishNow(winner: number): Flow { yield* this.finish(winner); }
 
   private *finish(winner: number): Flow {
+    // 組隊: the winner's teammates win with them
+    const w = this.players[winner], side = w ? this.teamOf(w) : [];
+    if (side.length > 1) yield* this.say(winner, `${side.map(q => this.name(q.id)).join('、')}隊伍獲勝！`);
     for (const p of this.players) if (p.id !== winner) p.whoPlays = 0;
     const humans = this.players.filter(p => p.human).length;
-    const humanWon = this.players[winner]?.human ?? false;
+    const humanWon = side.some(q => q.human);
     const code = humans === 1 ? (humanWon ? 2 : 1) : humanWon ? 3 : 1;
     this.over = { winner, code };
     yield { t: 'gameover', winner, code };
@@ -2100,7 +2143,7 @@ export class Game {
     for (const q of this.players) q.hostility[p.id] = 0;
     yield { t: 'bankrupt', p: p.id };
     if (beg) { p.begAt = []; yield* this.say(p.id, `${this.name(p.id)}破產了，變成乞丐！\n路上碰到誰就向誰要${BEG}元，要到${REVIVE / 10000}萬元就能東山再起`); }
-    else if (this.players.filter(q => q.human).length === 1 && p.human) { yield* this.lose(); return; }
+    else if (this.players.filter(q => q.human).length === 1 && p.human && !this.teamLocked(p)) { yield* this.lose(); return; }
     if (yield* this.lastStanding()) return;
     const owner = p.id + 1, released: number[] = [];
     for (const l of this.board.lands) if (l.owner === owner) { l.owner = 0; l.expire = 0; released.push(l.id + 2000); }
@@ -2126,8 +2169,15 @@ export class Game {
   private *lastStanding(): Flow<boolean> {
     // (who has not landed yet, the first day, is in the game too)
     const living = this.players.filter(q => !q.bankrupt && (q.whoPlays !== 0 || !q.placed)), humans = living.filter(q => q.human);
-    if (!humans.length && !this.players.some(q => q.human && this.isBeggar(q))) { this.over = { winner: living[0]?.id ?? -1, code: 1 }; yield { t: 'gameover', winner: living[0]?.id ?? -1, code: 1 }; return true; }
+    // 組隊: a human's teammate still in the game plays on for them
+    const humanSide = living.some(q => this.teamOf(q).some(m => m.human));
+    if (!humans.length && !humanSide && !this.players.some(q => q.human && this.isBeggar(q))) { this.over = { winner: living[0]?.id ?? -1, code: 1 }; yield { t: 'gameover', winner: living[0]?.id ?? -1, code: 1 }; return true; }
     if (living.length === 1) { yield* this.finish(living[0].id); return true; }
+    // 組隊: one team left — its richest member wins for it
+    if (living.length > 1 && living[0].team && living.every(q => q.team === living[0].team)) {
+      yield* this.finish(living.reduce((a, b) => (this.wealth(b) > this.wealth(a) ? b : a)).id);
+      return true;
+    }
     return false;
   }
 
@@ -2158,6 +2208,7 @@ export class Game {
     if (!this.isBeggar(b) || b.cash + b.bank < REVIVE) return;
     b.bankrupt = false;
     delete b.begAt;
+    this.formTeams(); // 組隊: back with their teammate
     yield { t: 'fx', kind: 'revive', p: b.id };
     yield* this.say(b.id, `${this.name(b.id)}要到${REVIVE / 10000}萬元，東山再起！`);
   }

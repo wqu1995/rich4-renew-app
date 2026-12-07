@@ -483,6 +483,22 @@ function options() {
 onPlayLib((m, thumb) => newGame({ m, thumb }));
 
 const LIB_PICK = '@lib';
+/**
+ * 組隊 (team mode): the ways to split 3 or 4 seats into two teams of at most two (the 同盟卡's alliance is between
+ * two players). `teams[i]`: seat i's team (1 紅隊, 2 藍隊). Index 0 of the setting is 關.
+ */
+const TEAM_SPLITS: Record<number, { label: string; teams: number[] }[]> = {
+  3: [{ label: '1P＋2P 對 3P', teams: [1, 1, 2] }, { label: '1P＋3P 對 2P', teams: [1, 2, 1] }, { label: '2P＋3P 對 1P', teams: [2, 1, 1] }],
+  4: [{ label: '1P＋2P 對 3P＋4P', teams: [1, 1, 2, 2] }, { label: '1P＋3P 對 2P＋4P', teams: [1, 2, 1, 2] }, { label: '1P＋4P 對 2P＋3P', teams: [1, 2, 2, 1] }],
+  // 6 and 8 players: three / four teams of two (the seat badges show who is with whom)
+  6: [{ label: '3 隊・相鄰兩人', teams: [1, 1, 2, 2, 3, 3] }, { label: '3 隊・對位兩人', teams: [1, 2, 3, 1, 2, 3] }],
+  8: [{ label: '4 隊・相鄰兩人', teams: [1, 1, 2, 2, 3, 3, 4, 4] }, { label: '4 隊・對位兩人', teams: [1, 2, 3, 4, 1, 2, 3, 4] }],
+};
+const TEAM_NAMES = ['', '紅隊', '藍隊', '綠隊', '黃隊'];
+/** The player counts a single-device game offers (6 and 8: 組隊's three and four teams, or everyone for themself). */
+const SEAT_COUNTS = [2, 3, 4, 6, 8];
+/** More than four players: turn-based only (即時制 is for four), not 挑戰模式. */
+const MAX_SEATS = 8;
 /** The new-game sheet's smallest scale on a portrait screen (a 320 px phone is ~0.57): only shorter screens than that (a folded phone) scroll the settings (the user 2026-11-23: 「盡可能不要上下滑動，實在實在實在很極端的情況下不行的情況再滑動」). */
 const NG_MIN_SCALE = 0.5;
 /** `lib`: a map from 創作樂園 played as it is (直接玩), first among 我的地圖 and picked. */
@@ -504,10 +520,13 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
     rtLen: 0,
     /** 遊戲節奏 (docs/rules/36, the user 2026-11-23): 0 慢節奏, 1 原版 (the default), 2 快節奏 (settings.pace). */
     pace: 1,
+    /** 組隊 (TEAM_SPLITS[count][team - 1]; 0 關): a turn-based game of 3 or 4 seats, not 挑戰模式. */
+    team: 0,
     kind: (lib ? 'mine' : 'orig') as MapInfo['kind'] | 'tycoon' | 'challenge' | 'mine',
     /** 我的地圖 (自建地圖, ui/maker): the map picked there (`lib`'s: LIB_PICK). */
     mine: lib ? LIB_PICK : '',
-    slots: [{ character: 9, human: true }, { character: 4, human: false }, { character: 3, human: false }, { character: 0, human: false }],
+    slots: [{ character: 9, human: true }, { character: 4, human: false }, { character: 3, human: false }, { character: 0, human: false },
+      ...Array.from({ length: MAX_SEATS - 4 }, () => ({ character: 0, human: false }))],
   };
   const face = (c: number) => b.art('Data', 2, c)?.src ?? '';
   let page = 0;
@@ -519,7 +538,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
   const reroll = () => {
     const keep = new Set(state.slots.filter((x, i) => i === 0 || x.human).map(x => x.character));
     const pool = CHARACTERS.map(c => c.id).filter(id => !keep.has(id));
-    for (let i = 1; i < 4; i++) {
+    for (let i = 1; i < state.slots.length; i++) {
       if (state.slots[i].human) continue;
       const k = Math.floor(Math.random() * pool.length);
       state.slots[i].character = pool.splice(k, 1)[0];
@@ -562,7 +581,14 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
   /** 即時制 alone: one player against the computers (the user 2026-11-08: one phone, one view; several only in 派對模式). */
   /** 遊戲節奏: 原版 is no field at all (as every game before it). */
   const pace = () => (state.pace === 0 || state.pace === 2 ? { pace: state.pace as 0 | 2 } : {});
-  const rtSolo = () => state.kind !== 'tycoon' && state.kind !== 'challenge' && !!state.realtime && rtOk(state.mapId);
+  const rtSolo = () => state.kind !== 'tycoon' && state.kind !== 'challenge' && !!state.realtime && rtOk(state.mapId) && state.count <= 4;
+  /** 組隊: each seat's team (none when off or not offered here). */
+  const teamsOk = () => state.kind !== 'tycoon' && state.kind !== 'challenge' && !rtSolo() && !!TEAM_SPLITS[state.count];
+  const seatTeams = (): number[] | null => (teamsOk() && state.team ? TEAM_SPLITS[state.count][state.team - 1]?.teams ?? null : null);
+  const withTeams = <T extends object>(players: T[]): (T & { team?: number })[] => {
+    const t = seatTeams();
+    return t ? players.map((p, i) => ({ ...p, team: t[i] })) : players;
+  };
   const render = () => {
     // 大富豪模式 (docs/rules/17): the five cities, your character against the other eleven.
     const ty = state.kind === 'tycoon', cm = state.kind === 'challenge', mine = state.kind === 'mine';
@@ -584,7 +610,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
     const scrolled = app.querySelector<HTMLElement>('.ng-opts')?.scrollTop ?? 0; // (a tap on a lower setting keeps the list where it was)
     app.querySelector('.ng')?.remove();
     // 回合制 / 即時制: with the rules (the user 2026-11-13: beside the map tabs it broke their names onto two lines)
-    const modeHtml = ty || cm || mine ? '' : `<div class="ng-mode${rtOk(state.mapId) ? '' : ' off'}" title="即時制是測試版"><button class="${state.realtime ? '' : 'on'}" data-opt="realtime" data-v="0">回合制</button><button class="${state.realtime ? 'on' : ''}" data-opt="realtime" data-v="1">即時制</button></div>`;
+    const modeHtml = ty || cm || mine || state.count > 4 ? '' : `<div class="ng-mode${rtOk(state.mapId) ? '' : ' off'}" title="即時制是測試版"><button class="${state.realtime ? '' : 'on'}" data-opt="realtime" data-v="0">回合制</button><button class="${state.realtime ? 'on' : ''}" data-opt="realtime" data-v="1">即時制</button></div>`;
     const sheet = document.createElement('div');
     sheet.className = 'ng';
     sheet.innerHTML = `<div class="msg sheet ng-sheet"><div class="ribbon">新遊戲</div>
@@ -597,7 +623,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
         ${ty ? `<div class="ng-tycoon">${TYCOON_MAPS.map(id => `<figure><img src="${cityThumb(id)}" alt="" style="--cc:${CITY_COLORS[id]}"><figcaption>${CITY_NAMES[id]}</figcaption></figure>`).join('')}
           <p class="ng-tycoon-note">${phrases('你一人對上其他 11 位角色，大家隨機分散在五座城市。\n搭新幹線、飛機往來各地，讓所有對手破產，就能成為「首富大富豪」。')}</p></div>` : mine ? `<div class="ng-maps-wrap"><div class="ng-maps">${lib ? `<button class="ng-map ng-mine${state.mine === LIB_PICK ? ' on' : ''}" data-mine="${LIB_PICK}">${lib.thumb ? `<img src="${escHtml(lib.thumb)}" alt="">` : `<i>${lib.m.w} × ${lib.m.h}</i>`}<em class="mk-st pub">創作樂園</em><span>${escHtml(lib.m.name)}</span></button>` : ''}${myMaps().filter(e => !lib || e.id !== lib.m.id).map(e => `<button class="ng-map ng-mine${e.id === state.mine ? ' on' : ''}" data-mine="${escHtml(e.id)}">${(t => (t ? `<img src="${t}" alt="">` : `<i>${e.w} × ${e.h}${e.by ? `<br>${escHtml(e.by)} 做的` : ''}</i>`))(myMapThumb(e.id))}${myMapTag(e)}<span>${escHtml(e.name)}</span></button>`).join('') || (lib ? '' : '<p class="info-none">還沒有自己的地圖：在標題畫面按「自建地圖」做一張，或從創作樂園下載</p>')}</div></div>` : `<div class="ng-maps-wrap"><div class="ng-maps">${shown.map(m => `<button class="ng-map${m.id === state.mapId ? ' on' : ''}" data-map="${m.id}"><img src="${m.thumbnail}" alt=""><span>${m.name}</span>${m.lacks ? '<em class="ng-lacks">需完整版</em>' : clearStamp(m.id, 'ng-clear')}</button>`).join('') || '<p class="info-none">沒有可用的地圖</p>'}</div>
           ${pages > 1 ? `<button class="ng-pg prev" data-page="-1"${page === 0 ? ' disabled' : ''} aria-label="上一頁">‹</button><button class="ng-pg next" data-page="1"${page >= pages - 1 ? ' disabled' : ''} aria-label="下一頁">›<small>${page + 1}/${pages}</small></button>` : ''}</div>`}</section>
-      <section class="ng-players-sec"><div class="ng-head"><h3>${several ? `${who + 1}P ` : ''}選擇角色</h3><div class="chips">${ty ? '<span class="ng-ty-who">選你的角色，其他 11 位都是電腦</span>' : `${[2, 3, 4].map(n => `<button class="chip${state.count === n ? ' on' : ''}" data-count="${n}">${n} 人</button>`).join('')}
+      <section class="ng-players-sec"><div class="ng-head"><h3>${several ? `${who + 1}P ` : ''}選擇角色</h3><div class="chips">${ty ? '<span class="ng-ty-who">選你的角色，其他 11 位都是電腦</span>' : `${(cm ? [2, 3, 4] : SEAT_COUNTS).map(n => `<button class="chip${state.count === n ? ' on' : ''}" data-count="${n}">${n} 人</button>`).join('')}
           <button class="chip" data-reroll="1">重新抽選</button>`}</div></div>
         <div class="ng-roster">${CHARACTERS.map(c => {
           const seat = ty ? (c.id === state.slots[0].character ? 0 : -1) : state.slots.slice(0, state.count).findIndex(x => x.character === c.id);
@@ -606,9 +632,9 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
         }).join('')}</div>
         </section>
       <section class="ng-lineup-sec">${ty ? `<div class="ng-lineup tycoon">${[state.slots[0].character, ...CHARACTERS.map(c => c.id).filter(id => id !== state.slots[0].character)].map((c, i) =>
-          `<span class="${i ? '' : 'me'}" style="--c:#${CHARACTERS[c].color.toString(16).padStart(6, '0')}" title="${CHARACTERS[c].name}"><img src="${face(c)}" alt=""></span>`).join('')}</div>` : `<div class="ng-lineup">${state.slots.slice(0, state.count).map((s, i) => {
-          const ch = CHARACTERS[s.character];
-          return `<div class="ng-seat${several && i === who ? ' picking' : ''}"${s.human ? ` data-seat="${i}"` : ''} style="--c:#${ch.color.toString(16).padStart(6, '0')}"><img src="${face(s.character)}" alt=""><b>${i + 1}P ${ch.name}</b>
+          `<span class="${i ? '' : 'me'}" style="--c:#${CHARACTERS[c].color.toString(16).padStart(6, '0')}" title="${CHARACTERS[c].name}"><img src="${face(c)}" alt=""></span>`).join('')}</div>` : `<div class="ng-lineup${state.count > 4 ? ' many' : ''}">${state.slots.slice(0, state.count).map((s, i) => {
+          const ch = CHARACTERS[s.character], tm = seatTeams()?.[i] ?? 0;
+          return `<div class="ng-seat${several && i === who ? ' picking' : ''}"${s.human ? ` data-seat="${i}"` : ''} style="--c:#${ch.color.toString(16).padStart(6, '0')}"><img src="${face(s.character)}" alt=""><b>${i + 1}P ${ch.name}</b>${tm ? `<i class="ng-team t${tm}">${TEAM_NAMES[tm]}</i>` : ''}
             <button class="chip${s.human ? ' on' : ''}"${rtSolo() ? ' disabled title="即時制只能一位玩家"' : ''} data-slot="${i}" data-act="who">${s.human ? '玩家' : '電腦'}</button></div>`;
         }).join('')}</div>`}</section>
       <section class="ng-opts">
@@ -623,6 +649,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
         ${opt(RULE_LABELS.victoryIndex, 'victoryIndex', RULE_ITEMS.victoryIndex)}
         ${opt('電腦難度', 'aiLevel', AI_LEVEL_NAMES)}
         ${state.mapId === FINALE_MAP || mine ? '' : opt('挑戰模式', 'monthTasks', ['關', '每月 1 張', '每月 2 張', '完成就抽'], state.monthTasks ? ' hot on' : ' hot')}`}
+        ${teamsOk() ? opt('組隊', 'team', ['關', ...TEAM_SPLITS[state.count].map(x => x.label)], state.team ? ' on' : '') : ''}
         ${modeHtml ? `<div class="ng-opt ng-mode-opt"><span>玩法</span>${modeHtml}</div>` : ''}
         ${ty || cm ? '' : opt('遊戲節奏', 'pace', PACE_NAMES)}
         ${ty || cm || state.pace === 1 ? '' : `<p class="ng-date ng-pace">${PACE_HINTS[state.pace]}・不上排行榜</p>`}
@@ -663,6 +690,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
     if (d.mine) { state.mine = d.mine; render(); return; }
     if (d.maps === 'challenge') {
       state.kind = 'challenge';
+      if (state.count > 4) { state.count = 4; state.team = 0; }
       if (!CHALLENGE_MAPS.includes(state.mapId)) state.mapId = CHALLENGE_MAPS[0];
       page = 0;
     } else if (d.maps) {
@@ -674,7 +702,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
     const lacks = d.map ? maps.find(m => m.id === Number(d.map) && m.lacks) : undefined;
     if (lacks) { audio.ui('error'); void uiAlert(fullOnlyMsg(lacks.name)); return; }   // (its pictures are only in the full installer, assets.ts FULL_ONLY)
     if (d.map) state.mapId = Number(d.map);
-    if (d.count) { state.count = Number(d.count); reroll(); }
+    if (d.count) { state.count = Number(d.count); state.team = 0; reroll(); }
     if (d.reroll) reroll();
     if (d.pick) {
       // As in the original: pick your character, the other seats are drawn at random from the rest.
@@ -718,7 +746,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
       void prepareMakerMap(m).then(({ mapId, extra }) => {
         window.removeEventListener('resize', fit);
         start({
-          mapId, players, fundIndex: state.fundIndex, traffic: state.traffic, landLimitIndex: state.landLimitIndex,
+          mapId, players: withTeams(players), fundIndex: state.fundIndex, traffic: state.traffic, landLimitIndex: state.landLimitIndex,
           daysLimitIndex: state.daysLimitIndex, victoryIndex: state.victoryIndex, startDate: today(), seed: (Math.random() * 2 ** 32) >>> 0,
           ...(state.aiLevel ? { aiLevel: state.aiLevel } : {}), ...pace(), ...extra, myMap: savedMyMap(m),
         });
@@ -730,7 +758,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
       const players = state.slots.slice(0, state.count);
       if (!players.some(p => p.human)) players[0].human = true;
       const cm = state.kind === 'challenge';
-      if (!cm && state.realtime && rtOk(state.mapId)) {
+      if (!cm && state.realtime && rtOk(state.mapId) && state.count <= 4) {
         // 即時制: one player on this phone, the computers for the other seats; no 挑戰模式, no day or money target
         start({
           mapId: state.mapId, players: players.map((p, i) => ({ ...p, human: i === 0 })), fundIndex: state.fundIndex, traffic: state.traffic,
@@ -740,7 +768,7 @@ function newGame(lib?: { m: import('./maker/model').MakerMap; thumb: string }) {
         return;
       }
       start({
-        mapId: state.mapId, players, fundIndex: state.fundIndex, traffic: state.traffic, landLimitIndex: state.landLimitIndex,
+        mapId: state.mapId, players: cm ? players : withTeams(players), fundIndex: state.fundIndex, traffic: state.traffic, landLimitIndex: state.landLimitIndex,
         // (排行榜: the server's 開局券 gives the seed — a game that may rank cannot be picked for its luck, ranks.ts)
         daysLimitIndex: cm ? 0 : state.daysLimitIndex, victoryIndex: cm ? 0 : state.victoryIndex, startDate: today(), seed: ticketSeed() ?? (Math.random() * 2 ** 32) >>> 0,
         ...(cm ? { challenge: true, challengeYears: CHALLENGE_YEARS[state.yearsIndex], challengeMonthly: !!state.monthly } : state.aiLevel ? { aiLevel: state.aiLevel } : {}),

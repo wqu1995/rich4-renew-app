@@ -4,7 +4,7 @@ import type { PackedDate } from './date';
 export interface GameSettings {
   mapId: number;
   /** `nick`: 派對模式's own name for the player (the user 2026-10-19), shown instead of the character's. */
-  players: { character: number; human: boolean; nick?: string; /** 派對模式's 換地圖 with the money kept: this player starts with it instead of the fund. */ keep?: { cash: number; bank: number } }[];
+  players: { character: number; human: boolean; nick?: string; /** 派對模式's 換地圖 with the money kept: this player starts with it instead of the fund. */ keep?: { cash: number; bank: number }; /** 組隊 (team mode): players with the same team number (1, 2) start as permanent allies (同盟卡's rules) and win together. */ team?: number }[];
   fundIndex: number;
   traffic: 0 | 1 | 2;
   landLimitIndex: number;
@@ -118,6 +118,8 @@ export interface Player {
   human: boolean;
   /** 派對模式: the name the player gave themself (shown instead of the character's name). */
   nick?: string;
+  /** 組隊 (team mode): the team number (1, 2); teammates are allies for the whole game and win together. */
+  team?: number;
   /** 0 out (bankrupt or not yet landed), 1 human, 2 computer. Autopilot (托管) is `autopilot`. */
   whoPlays: 0 | 1 | 2;
   /** 派對模式's 乞丐 (Game.beg): the day + 1 each player last gave this beggar (once a week each). */

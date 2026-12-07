@@ -93,7 +93,7 @@ export class SmartAi {
    * the players): only the humans — cards, tools, tolls and the leader count against them, a fellow computer is
    * never hurt. Fair all the same: nothing hidden is looked at.
    */
-  rival(p: Player, q: Player): boolean { return q.id !== p.id && (!this.hell(p) || q.human); }
+  rival(p: Player, q: Player): boolean { return q.id !== p.id && !this.g.teammates(p.id, q.id) && (!this.hell(p) || q.human); }
 
   // ---------------------------------------------------------------- what it knows
 
@@ -728,7 +728,7 @@ export class SmartAi {
 
     // 挑戰模式: 轉向卡 on a rival in view, 同盟卡 with the first other player, when a task counts them.
     if (cb && has(6) && rivals.length) card(6, -1500 * PI, rivals[0].id);
-    if (cb && has(29) && !p.ally) { const q = g.living().find(x => x.id !== p.id); if (q) card(29, -2000 * PI, q.id); }
+    if (cb && has(29) && !p.ally) { const q = g.living().find(x => x.id !== p.id && !g.teamLocked(x)); if (q) card(29, -2000 * PI, q.id); }
 
     // ---- tools
     // 5 機車 / 6 汽車: more dice, more choice.

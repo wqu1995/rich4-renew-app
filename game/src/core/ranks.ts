@@ -48,7 +48,7 @@ export function mapKey(g: Game): string {
 /** Why a finished game cannot go on the boards ('' it can). `winner` the winning player's index. */
 export function notRanked(g: Game, winner: number): string {
   const s = g.settings;
-  if (s.party || s.trial || s.realtime || g.world) return 'mode';
+  if (s.party || s.trial || s.realtime || g.world || s.players.some(p => p.team)) return 'mode'; // (組隊 too)
   if (s.challenge || s.monthTasks) return 'challenge';
   if (g.players.length !== 4 || g.players.filter(p => p.human).length !== 1) return 'players';
   const me = g.players[winner];

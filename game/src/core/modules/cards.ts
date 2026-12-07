@@ -786,7 +786,9 @@ export class Cards {
         return true;
       }
       case 29: { // 同盟卡 §3.29
-        const t = yield* this.pickPlayer(p, human, '請選擇同盟對象', this.opponents(p).map(q => q.id), false);
+        // 組隊: a player with a teammate keeps that alliance, so neither uses nor receives the card
+        if (g.teamLocked(p)) { if (human) yield* g.say(me, '已有隊友同盟，不能使用同盟卡'); return false; }
+        const t = yield* this.pickPlayer(p, human, '請選擇同盟對象', this.opponents(p).filter(q => !g.teamLocked(q)).map(q => q.id), false);
         if (t < 0) return false;
         this.consume(p, 29);
         const q = g.players[t];
@@ -1241,7 +1243,9 @@ export class Cards {
       }
       case 29: { // fcn_004207cc
         let P = -1, most = 0;
+        if (g.teamLocked(p)) return false; // 組隊
         for (const q of this.opponents(p)) {
+          if (g.teamLocked(q)) continue;
           const n = g.board.lands.filter(l => l.owner === q.id + 1).length + g.board.facilities.filter(f => f.owner === q.id + 1).length;
           if (n > most) { most = n; P = q.id; }
         }
