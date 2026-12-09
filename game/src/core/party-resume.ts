@@ -14,10 +14,13 @@ import type { Player } from './types';
 const out = (p: Pick<Player, 'bankrupt' | 'whoPlays'>) => p.bankrupt && p.whoPlays === 0;
 
 /** The first version that starts a room's game from a save: an older phone would start a new game instead. */
-export const RESUME_SINCE = '1.3.1';
+export const RESUME_SINCE = '1.4.3';
 
 /** A saved player as the room shows it. */
-export interface SavedSeat { character: number; name: string; /** Out of the game (bankrupt): nobody can play it. */ out: boolean; team?: number }
+export interface SavedSeat {
+  character: number; name: string; /** Out of the game (bankrupt): nobody can play it. */ out: boolean; team?: number;
+  /** 協同作戰 (Game.coop): a seat of the computers' side — the sides stay as they were, so no player can pick it. */ cpuSide?: true;
+}
 /** What the room shows of the save the host loaded (the whole save stays with the host until the game starts). */
 export interface SavedInfo { mapId: number; date: number; days: number; seats: SavedSeat[] }
 
@@ -40,16 +43,17 @@ export function partyResumeProblem(s: unknown): string {
 export function savedInfo(s: SaveData): SavedInfo {
   return {
     mapId: s.settings.mapId, date: s.game.date, days: s.game.daysElapsed,
-    seats: s.players.map(p => ({
+    seats: s.players.map((p, i) => ({
       character: p.character, name: p.nick || CHARACTERS[p.character]?.name || '玩家', out: out(p),
       ...(p.team ? { team: p.team } : {}),
+      ...(s.settings.coop && !s.settings.players[i]?.human ? { cpuSide: true as const } : {}),
     })),
   };
 }
 
 /** Whether saved player `seat` can be picked (in range, still in the game). */
 export function claimable(info: SavedInfo, seat: number): boolean {
-  return Number.isInteger(seat) && seat >= 0 && seat < info.seats.length && !info.seats[seat].out;
+  return Number.isInteger(seat) && seat >= 0 && seat < info.seats.length && !info.seats[seat].out && !info.seats[seat].cpuSide;
 }
 
 /**
@@ -59,12 +63,15 @@ export function claimable(info: SavedInfo, seat: number): boolean {
  */
 export function partySave(s: SaveData, claims: (string | undefined)[], salt: number, more: { level?: string } = {}): SaveData {
   const d = structuredClone(s);
-  d.settings = { ...d.settings, party: true, dropIn: true, ...(more.level ? { level: more.level } : {}) };
+  // 協同作戰 (Game.coop): the sides are the seats' `human` as the game began, so they stay; its humans' seats nobody
+  // picked the computer plays for that side, and nobody takes a seat over later (no 途中加入 there, as in a new one)
+  const coop = !!d.settings.coop;
+  d.settings = { ...d.settings, party: true, ...(coop ? {} : { dropIn: true }), ...(more.level ? { level: more.level } : {}) };
   d.settings.players = d.settings.players.map((x, i) => {
     const { nick: _nick, ...rest } = x;
     void _nick;
     const name = claims[i];
-    return { ...rest, human: !!name, ...(name ? { nick: name } : {}) };
+    return { ...rest, human: coop ? x.human : !!name, ...(name ? { nick: name } : {}) };
   });
   d.players.forEach((p, i) => {
     const name = claims[i];
