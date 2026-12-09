@@ -39,6 +39,9 @@ export const CHANGES: readonly Change[] = [
   // the user 2026-11-25 (「所有股票都能自由買賣，不要非停到建築那裡才能買，全遊戲全局通用」): a company's 保留股份 is on the market
   // too, at the market's price (modules/stocks.ts onMarket); stopping at its building still offers it at its own
   { id: 'open-shares', since: '1.3.0', name: '股票：保留股份也能在股市直接買' },
+  // the user 2026-12-06 (派對模式 from a save, core/party-resume.ts): a computer not yet on the board (the first day)
+  // could not be taken over — its first turn now asks the 'seat' question too (core/game.ts playerTurn)
+  { id: 'seat-early', since: '1.3.1', name: '途中加入：還沒上場的電腦也能被接手' },
 ];
 
 /** Compares two versions part by part as numbers (1.0.1.5 < 1.2.0 < 1.2.10); a missing part is 0. */

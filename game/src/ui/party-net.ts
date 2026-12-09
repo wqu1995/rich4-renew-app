@@ -19,6 +19,9 @@
  * rooms announce themselves again.
  */
 import type { GameSettings, StockOrder } from '../core/types';
+import { claimable, partySave, RESUME_SINCE, savedInfo, type SavedInfo } from '../core/party-resume';
+import { cmpVer } from '../core/compat';
+import type { SaveData } from '../core/save';
 import { LEVERAGE } from '../core/modules/stocks';
 import { LOCAL_DOING } from './party-doing';
 import { cleanCc } from './region-flag';
@@ -50,7 +53,7 @@ export function rememberedServer(code: string): string {
 }
 
 /** `nick`: the name the player gave themself (the user 2026-10-19); `name` is it or the character's. */
-export interface Member { id: string; name: string; character: number; region?: string; /** Its country by the address (region-flag.ts). */ cc?: string; nick?: string; /** In the game: its phone is gone (the host tells everyone). */ away?: boolean; /** 聯絡方式 the player chose to show the room (the user 2026-11-08). */ contact?: Contact; /** Its app's version (1.2.0 on: versions of a family play together, core/compat.ts). */ ver?: string }
+export interface Member { id: string; name: string; character: number; region?: string; /** Its country by the address (region-flag.ts). */ cc?: string; nick?: string; /** In the game: its phone is gone (the host tells everyone). */ away?: boolean; /** 聯絡方式 the player chose to show the room (the user 2026-11-08). */ contact?: Contact; /** Its app's version (1.2.0 on: versions of a family play together, core/compat.ts). */ ver?: string; /** 讀取存檔: the saved player this member goes on with (core/party-resume.ts). */ seat?: number }
 
 /** 聯絡方式 (the user 2026-11-08): so players who liked a game together can meet again without asking. */
 export interface Contact { k: string; v: string }
@@ -184,7 +187,7 @@ export function nextGameMsg(r: Room, players: GameSettings['players'], map: numb
   return { settings: { ...settings, mapId: map, players, seed, ...(r.rules.challenge && map !== FINALE_MAP ? { monthTasks: r.rules.challenge as 1 | 2 | 3 } : {}) }, seats: st.seats };
 }
 /** What the host sends when the game starts. */
-export interface StartMsg { settings: import('../core/types').GameSettings; seats: Record<string, number> }
+export interface StartMsg { settings: import('../core/types').GameSettings; seats: Record<string, number>; /** 讀取存檔: the game every phone loads (core/party-resume.ts partySave) instead of a new one. */ save?: string }
 /**
  * Host: the game every phone plays — the room's players (seat = place in the list), computers up to `fill` players
  * (4 or 8; 0: none), the room's map and rules.
@@ -207,10 +210,40 @@ export function startMsg(r: Room, fill: number, startDate: number, seed: number)
     aiLevel: aiLevel as 0 | 1 | 2 | 3, ...(pace === 0 || pace === 2 ? { pace: pace as 0 | 2 } : {}), ...tasks, ...(dropIn && !rt ? { dropIn: true } : {}), ...off, ...level(r), startDate, seed, party: true }, seats: Object.fromEntries(r.members.map((m, i) => [m.id, i])) };
 }
 
+/**
+ * Host, 讀取存檔 (the user 2026-12-06): the saved game for everyone — each member goes on with the player they picked;
+ * a member who picked none gets the first player left; the rest the computer plays until someone joins and takes one.
+ * A string: why it cannot start.
+ */
+export function resumeStartMsg(r: Room, salt: number): StartMsg | string {
+  const data = r.savedData, info = r.saved;
+  if (!data || !info) return '沒有讀取存檔';
+  // (an older phone would start a new game of its own instead of the save, out of step with everyone)
+  const old = r.members.filter(m => !m.ver || cmpVer(m.ver, RESUME_SINCE) < 0);
+  if (old.length) return `${old.map(m => m.name).join('、')} 的版本太舊，不能讀取存檔一起玩
+請先更新到 v${RESUME_SINCE} 以上`;
+  const open = info.seats.map((_, i) => i).filter(i => claimable(info, i));
+  const taken = new Set(r.members.map(m => m.seat).filter((x): x is number => x !== undefined && open.includes(x)));
+  const seats: Record<string, number> = {};
+  for (const m of r.members) {
+    let seat = m.seat !== undefined && open.includes(m.seat) && !Object.values(seats).includes(m.seat) ? m.seat : undefined;
+    if (seat === undefined) seat = open.find(i => !taken.has(i) && !Object.values(seats).includes(i));
+    if (seat === undefined) return `房間裡有 ${r.members.length} 人，但存檔裡還在遊戲中的角色只有 ${open.length} 位`;
+    seats[m.id] = seat;
+    taken.add(seat);
+  }
+  const claims: (string | undefined)[] = info.seats.map(() => undefined);
+  for (const m of r.members) claims[seats[m.id]] = m.name;
+  const save = partySave(data, claims, salt, level(r));
+  return { settings: save.settings, seats, save: JSON.stringify(save) };
+}
+
 type Msg =
   | { t: 'hi'; name: string; character: number; have?: number; gen?: number; region?: string; cc?: string; prev?: string; nick?: string; contact?: Contact; /** v0.7.4 on (party-version.ts). */ ver?: string; /** 圍觀: a spectator, and its install's id (one sent away stays away with a new connection). */ watch?: boolean; dev?: string }
   | { t: 'char'; character: number; nick?: string; contact?: Contact }
-  | { t: 'lobby'; members: Member[]; map: string; shared: boolean; /** The host's version (v0.7.4 on). */ ver?: string; /** The room's rules (issue #31; none: the defaults). */ rules?: PartyRules }
+  | { t: 'lobby'; members: Member[]; map: string; shared: boolean; /** The host's version (v0.7.4 on). */ ver?: string; /** The room's rules (issue #31; none: the defaults). */ rules?: PartyRules; /** 讀取存檔: the save the host loaded. */ saved?: SavedInfo }
+  /** 讀取存檔: the saved player this member goes on with (-1: none), to the host. */
+  | { t: 'claim'; seat: number }
   | { t: 'start'; start: StartMsg }
   /** 途中加入: the game's seats changed (a player joined for a computer's seat). */
   | { t: 'seats'; seats: Record<string, number> }
@@ -427,6 +460,9 @@ export class Room {
   /** The rules the host picked (issue #31), kept on every phone. */
   rules: PartyRules = { ...DEFAULT_RULES };
   started: StartMsg | null = null;
+  /** 讀取存檔 (core/party-resume.ts): what the room shows of the save the host loaded; the host alone keeps the save. */
+  saved: SavedInfo | null = null;
+  savedData: SaveData | null = null;
   /**
    * Issue #50 (a player whose app closed came back with the room code and was a stranger): every phone keeps the game
    * as it was when the newest turn began (a save, core/save.ts) and the number of the next question then; the host
@@ -776,12 +812,14 @@ export class Room {
           return;
         }
       }
-      if (m.t === 'hi' && (m.watch || (this.started && m.have === undefined && !(m.prev && m.prev in this.started.seats) && !(this.rules.dropIn && this.freeSeats().length)))) {
+      // 讀取存檔: a newcomer comes in watching and picks the saved player to take over (接手's list) instead of being given one
+      const resumed = !!this.started?.save && this.freeSeats().length > 0;
+      if (m.t === 'hi' && (m.watch || (this.started && m.have === undefined && !(m.prev && m.prev in this.started.seats) && (resumed || !(this.rules.dropIn && this.freeSeats().length))))) {
         // 圍觀: a spectator — asked for, or a phone with no seat coming into a game going on (a room code typed after
         // the start). It gets the game from the newest turn and every answer from then on; it never answers.
         if (!this.started) { c.send({ t: 'bye', why: '這局還沒開始，可以直接加入房間' } satisfies Msg); return; }
         if (this.sentAway.has(c.peer) || (m.prev && this.sentAway.has(m.prev)) || (m.dev && this.sentAway.has(m.dev))) { c.send({ t: 'bye', why: '玩家請你離開圍觀了' } satisfies Msg); return; }
-        if (!this.allowWatch && m.have === undefined) { c.send({ t: 'bye', why: '這局的玩家沒有開放圍觀' } satisfies Msg); return; }
+        if (!this.allowWatch && m.have === undefined && !resumed) { c.send({ t: 'bye', why: '這局的玩家沒有開放圍觀' } satisfies Msg); return; }
         this.guests.set(c.peer, c);
         this.catchUp(c, m);
         if (m.dev) this.watcherDevs.set(c.peer, m.dev);
@@ -871,6 +909,8 @@ export class Room {
         this.heckled(c.peer, m.seat, m.x, m.y);
       } else if (m.t === 'take') {
         this.takeSeat(c.peer, m.seat);
+      } else if (m.t === 'claim') {
+        this.claimed(c.peer, m.seat);
       } else if (m.t === 'reserve' && !this.watchers.has(c.peer)) {
         if (m.on) this.reservedUntil.set(c.peer, Date.now() + Room.RESERVE_MS); else this.reservedUntil.delete(c.peer);
       } else if (this.watchers.has(c.peer)) {
@@ -922,7 +962,7 @@ export class Room {
   }
 
   private lobbyChanged() {
-    const m: Msg = { t: 'lobby', members: this.members, map: this.map, shared: this.shared, rules: this.rules, ...(this.ver !== null ? { ver: this.ver } : {}) };
+    const m: Msg = { t: 'lobby', members: this.members, map: this.map, shared: this.shared, rules: this.rules, ...(this.ver !== null ? { ver: this.ver } : {}), ...(this.saved ? { saved: this.saved } : {}) };
     for (const c of this.guests.values()) c.open && c.send(m);
     this.noteLevel(roomLevel(this.members.map(x => x.ver)));
     this.onLobby();
@@ -935,6 +975,29 @@ export class Room {
     this.levelSaid = text;
   }
   setMap(map: string) { this.map = map; this.lobbyChanged(); }
+  /** Host, before the game: 讀取存檔 — the room plays this save (its map; the picks start empty). null: a new game again. */
+  loadSaved(data: SaveData | null) {
+    if (!this.host || this.started) return;
+    this.savedData = data;
+    this.saved = data ? savedInfo(data) : null;
+    for (const m of this.members) delete m.seat;
+    if (data) { this.map = String(data.settings.mapId); this.rules = cleanRules({ ...this.rules, dropIn: 1, realtime: 0 }); }
+    this.lobbyChanged();
+  }
+  /** 讀取存檔: this phone goes on with saved player `seat` (-1: none). */
+  claim(seat: number) {
+    if (this.host) this.claimed(this.myId, seat);
+    else this.toHost?.send({ t: 'claim', seat } satisfies Msg);
+  }
+  /** Host: a member picks a saved player — one still in the game that nobody else has. */
+  private claimed(id: string, seat: number) {
+    const m = this.members.find(x => x.id === id), info = this.saved;
+    if (!m || !info || this.started) return;
+    if (seat < 0) delete m.seat;
+    else if (claimable(info, seat) && !this.members.some(x => x !== m && x.seat === seat)) m.seat = seat;
+    else return;
+    this.lobbyChanged();
+  }
   /** Host, before the game: changes the rules; everyone sees them. */
   setRules(rules: Partial<PartyRules>) {
     if (!this.host || this.started) return;
@@ -960,7 +1023,7 @@ export class Room {
       // The host's version (an old host sends none): another one, and this phone leaves with the reason.
       const bad = this.ver !== null ? hostMismatch(this.ver, m.ver) : null;
       if (bad) { this.leaveRefused(bad); return; }
-      this.members = m.members; this.map = m.map; this.shared = m.shared; this.rules = cleanRules(m.rules);
+      this.members = m.members; this.map = m.map; this.shared = m.shared; this.rules = cleanRules(m.rules); this.saved = m.saved ?? null;
       if (!this.started) this.noteLevel(roomLevel(this.members.map(x => x.ver)));
       this.onLobby(); this.onVotes();
       this.replied?.('');
@@ -1122,6 +1185,8 @@ export class Room {
   }
   private begin(s: StartMsg) {
     this.started = s;
+    // 讀取存檔: every phone starts from the save, and it is the snapshot a phone coming back or joining gets
+    if (s.save) { this.resume ??= { save: s.save, seq: 0 }; this.snap ??= { seq: 0, save: s.save }; }
     this.noteLevel(s.settings.level);
     reportCtx.room = this.code;
     this.mine = new Set(Object.entries(s.seats).filter(([id]) => id === this.myId).map(([, seat]) => seat));

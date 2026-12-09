@@ -1312,7 +1312,7 @@ export class Game {
     if (this.settings.party && p.whoPlays === 1 && p.autopilot && (yield ask({ t: 'auto-turn', p: p.id })) === 1) p.autopilot = false; // 1 = 取消托管
     // 派對模式's 途中加入 (the user 2026-11-03): a computer's turn first asks whether a player who joined the game takes
     // the seat over (the room's host answers, so every phone switches at the same point): from now on a human's.
-    if (this.settings.party && this.settings.dropIn && !p.human && p.whoPlays) {
+    if (this.settings.party && this.settings.dropIn && !p.human && (p.whoPlays || (!p.placed && !p.bankrupt && ruleOn(this.settings.level, 'seat-early')))) {
       const a = (yield ask({ t: 'seat', p: p.id })) as { nick?: string } | 0 | undefined;
       if (a && typeof a === 'object') {
         const was = this.name(p.id);

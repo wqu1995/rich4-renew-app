@@ -6,12 +6,12 @@
  */
 import { findCountry, flagHtml, myCountry } from './region-flag';
 import { CHARACTERS } from '../core/characters';
-import { today } from '../core/date';
+import { format, today } from '../core/date';
 import { PACE_HINTS, PACE_NAMES, type GameSettings } from '../core/types';
 import { fullOnlyMsg, mapLacks, type MapInfo } from './assets';
 import { audio } from './audio';
 import { FINALE_MAP } from '../core/casino-rules';
-import { AI_LEVELS, cleanContact, cleanNick, CONTACT_KINDS, CONTACT_MAX, EXTRAS, Lobby, myRegion, NICK_MAX, PARTY_CHALLENGE, PARTY_VERSION, rememberedServer, Room, ROOM_MAX, startMsg, TURN_SECONDS, type Contact, type PartyRules, type RoomInfo, type StartMsg } from './party-net';
+import { AI_LEVELS, cleanContact, cleanNick, CONTACT_KINDS, CONTACT_MAX, EXTRAS, Lobby, myRegion, NICK_MAX, PARTY_CHALLENGE, PARTY_VERSION, rememberedServer, resumeStartMsg, Room, ROOM_MAX, startMsg, TURN_SECONDS, type Contact, type PartyRules, type RoomInfo, type StartMsg } from './party-net';
 import { showContact } from './party-card';
 import { persist } from './keepsake';
 import { RT_LENGTHS, rtMapOk } from '../core/realtime';
@@ -33,7 +33,9 @@ import { checkNetwork } from './party-check';
 import type { SpriteBank } from './sprites';
 import './party.css';
 import { shrinkText } from './text';
-import { fitToScreen } from './saves';
+import { fitToScreen, loadSlot, pickSlot } from './saves';
+import { partyResumeProblem } from '../core/party-resume';
+import type { SaveData } from '../core/save';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const KEY = 'rich4.party.character';
@@ -330,7 +332,15 @@ export function openParty(d: PartyDeps): void {
       if (mine) nick.placeholder = CHARACTERS[mine.character].name;
       if (fill && fill <= r.members.length) fill = fill === 4 ? 0 : fill; // 補滿4人 with four players already: players only
       if (r.rules.dropIn && !rtRoom(r) && !fill && r.members.length < 4) fill = 4; // 途中加入: computers keep the seats for whoever comes
-      const seats = [...r.members.map(m => ({ m, cpu: false })), ...(fill ? Array.from({ length: Math.max(0, fill - r.members.length) }, () => ({ m: null, cpu: true })) : [])];
+      // 讀取存檔 (core/party-resume.ts): the saved game's players to pick from, in place of the new game's rules
+      const sv = r.saved;
+      const savedHtml = sv ? `<div class="pt-saved"><div class="pt-saved-head"><b>讀取存檔</b><span>${esc(mapName(String(sv.mapId)))}・${format(sv.date)}・第 ${sv.days + 1} 天</span>${host ? '<button class="chip" data-a="unsave">改開新局</button>' : ''}</div>
+        <p class="pt-hint">點選你要繼續玩的角色；沒人選的由電腦玩，之後進房的朋友可以接手</p>
+        <div class="pt-sseats">${sv.seats.map((x, i) => {
+          const by = r.members.find(m => m.seat === i), mine = by?.id === r.myId;
+          return `<button class="pt-sseat${x.out ? ' out' : ''}${mine ? ' mine' : by ? ' taken' : ''}" data-claim="${i}"${x.out || (by && !mine) ? ' disabled' : ''}><img src="${face(x.character)}" alt=""><b>${i + 1}P ${esc(x.name)}</b><small>${x.out ? '已出局' : by ? esc(by.name) : '電腦'}</small></button>`;
+        }).join('')}</div></div>` : '';
+      const seats = [...r.members.map(m => ({ m, cpu: false })), ...(fill && !sv ? Array.from({ length: Math.max(0, fill - r.members.length) }, () => ({ m: null, cpu: true })) : [])];
       // Two halves (side by side on a landscape phone, one under the other otherwise): who and where / the settings.
       dyn.innerHTML = `<div class="pt-half">
         <div class="pt-code"><small>房間碼</small><b class="${r.code.length > 4 ? 'long' : ''}">${r.code}</b>${netConfig.lan && lanHost.urls.length ? '' : netConfig.server ? `<em>${r.shared ? '已公開在這個私服的「遊戲大廳」' : '朋友在「進入房間」輸入房間碼就能進來'}</em><em class="pt-srvaddr">私服地址 ${esc(netConfig.server.addr)}</em>` : r.shared ? '<em>已公開在「遊戲大廳」</em>' : '<em>把房間碼告訴朋友</em>'}</div>
@@ -344,7 +354,7 @@ export function openParty(d: PartyDeps): void {
             ${me ? '' : `<button class="chip pt-kick${voted ? ' on' : ''}" data-kick="${x.m.id}"${voted ? ' disabled' : ''}>請出 ${votes?.size ?? 0}/2</button>`}</div>`;
         }).join('')}</div>
         <div class="pt-mapline">${(src => src ? `<img src="${src}" alt="">` : '')(mapThumb(r.map))}<span>地圖</span><b>${esc(mapName(r.map))}</b></div></div>
-        <div class="pt-half">${rulesHtml(r.rules, host, rtRoom(r))}
+        <div class="pt-half">${sv ? savedHtml : `${host && !rtRoom(r) ? '<button class="chip pt-loadsave" data-a="loadsave">讀取存檔繼續玩</button>' : ''}${rulesHtml(r.rules, host, rtRoom(r))}
         ${host ? choiceRow('空位', [...(r.members.length < 4 ? [{ v: 4, text: '電腦補滿4人' }] : []), { v: 8, text: '電腦補滿8人' }, ...(r.rules.dropIn ? [] : [{ v: 0, text: '只有玩家' }])], fill, true, 'fill') : ''}
         ${rtMapOk(Number(r.map)) ? choiceRow('玩法', [{ v: 0, text: '回合制' }, { v: 1, text: '即時制（測試版）' }], r.rules.realtime, host, 'rt', r.rules.realtime ? ' hot on' : ' hot') : ''}
         ${rtRoom(r) ? choiceRow('對局時間', RT_LENGTHS.map((m, v) => ({ v, text: m ? `${m} 分鐘` : '無限制' })), r.rules.rtLen, host, 'rl') : choiceRow('途中加入', [{ v: 0, text: '關' }, { v: 1, text: '開（可先開始）' }], r.rules.dropIn, host, 'di', r.rules.dropIn ? ' hot on' : ' hot')}
@@ -352,9 +362,9 @@ export function openParty(d: PartyDeps): void {
         ${choiceRow('遊戲節奏', PACE_NAMES.map((text, v) => ({ v, text })), r.rules.pace ?? 1, host, 'pc')}
         ${r.rules.pace === 0 || r.rules.pace === 2 ? `<p class="pt-hint">${PACE_NAMES[r.rules.pace]}：${PACE_HINTS[r.rules.pace]}</p>` : ''}
         ${extrasRow(r.rules.extras, rtRoom(r))}
-        ${Number(r.map) === FINALE_MAP || rtRoom(r) ? '' : choiceRow('挑戰模式', PARTY_CHALLENGE.map((text, v) => ({ v, text })), r.rules.challenge, host, 'ch', r.rules.challenge ? ' hot on' : ' hot')}
+        ${Number(r.map) === FINALE_MAP || rtRoom(r) ? '' : choiceRow('挑戰模式', PARTY_CHALLENGE.map((text, v) => ({ v, text })), r.rules.challenge, host, 'ch', r.rules.challenge ? ' hot on' : ' hot')}`}
         <p class="pt-wait">${host ? (r.members.length < 2 && !r.rules.dropIn ? '等待朋友加入…' : r.members.length < 2 ? '可以先和電腦開始，朋友之後加入會接手電腦' : `${r.members.length} 位玩家，可以開始了`) : '等待房主開始遊戲…'}</p></div>`;
-      const ready = r.members.length >= 2 || (!!r.rules.dropIn && !rtRoom(r));
+      const ready = !!sv || r.members.length >= 2 || (!!r.rules.dropIn && !rtRoom(r));
       acts.innerHTML = `<button class="candy ghost" data-a="home">${host ? '解散房間' : '離開房間'}</button>${host ? `<button class="candy yes" data-a="go"${ready ? '' : ' disabled'}>開始遊戲</button>` : ''}`;
       shrinkText(dyn, '.pt-seat b, .pt-seat small.pt-role', 8); // one line each, smaller where the seat is narrow
       // 追加玩法's window, when open, follows the rules (the host's switches; a guest sees them change)
@@ -459,6 +469,36 @@ export function openParty(d: PartyDeps): void {
         return;
       }
       if (a === 'home') { audio.ui('no'); home(); box.onclick = menu; return; }
+      // 讀取存檔: the host picks a save; everyone picks the player to go on with
+      const claim = t.closest<HTMLElement>('[data-claim]')?.dataset.claim;
+      if (claim !== undefined) {
+        const seat = Number(claim), mine = r.members.find(m => m.id === r.myId);
+        audio.ui('click');
+        r.claim(mine?.seat === seat ? -1 : seat);
+        return;
+      }
+      if (a === 'unsave' && r.host) { audio.ui('no'); r.loadSaved(null); return; }
+      if (a === 'loadsave' && r.host) {
+        audio.ui('click');
+        void (async () => {
+          const slot = await pickSlot(overlay, 'load', id => mapName(String(id)), d.bank, id => mapThumb(String(id)) ?? '');
+          if (slot < 0 || r.started) return;
+          let data: SaveData | undefined;
+          try { data = (await loadSlot(slot)).save as SaveData | undefined; } catch { /* below */ }
+          const why = data ? partyResumeProblem(data) : '讀不出這個存檔';
+          if (why || !data) { audio.ui('error'); void uiAlert(why); return; }
+          if (mapLacks(data.settings.mapId)) { audio.ui('error'); void uiAlert(fullOnlyMsg(mapName(String(data.settings.mapId)))); return; }
+          r.loadSaved(data);
+        })();
+        return;
+      }
+      if (a === 'go' && r.members[0]?.id === r.myId && r.saved) {
+        const s = resumeStartMsg(r, (Math.random() * 2 ** 32) >>> 0);
+        if (typeof s === 'string') { audio.ui('error'); void uiAlert(s); return; }
+        audio.ui('yes');
+        r.start(s);
+        return;
+      }
       if (a === 'go' && r.members[0]?.id === r.myId && (r.members.length >= 2 || (r.rules.dropIn && !rtRoom(r)))) {
         audio.ui('yes');
         const s = startMsg(r, fill, today(), (Math.random() * 2 ** 32) >>> 0);

@@ -379,6 +379,7 @@ export class SpectatorBar {
     this.timer = window.setInterval(() => this.draw(), 1000);
   }
   private timer = 0;
+  private html = '';
   /** 即時制's 視角 (main.ts): whom the camera follows, ◀ ▶ to change; none in 回合制 (the camera follows the turn). */
   cam: { name: () => string; step: (d: 1 | -1) => void } | null = null;
   destroy() { clearInterval(this.timer); this.el.remove(); }
@@ -389,8 +390,12 @@ export class SpectatorBar {
     const esc = (t: string) => t.replace(/[<>&"]/g, '');
     const cam = this.cam ? `<div class="sp-cam"><button data-cam="-1" aria-label="上一位">◀</button><span>視角：${esc(this.cam.name())}</span><button data-cam="1" aria-label="下一位">▶</button></div>` : '';
     // 接手 (the user 2026-11-03): a seat its player left (gone 30 s and not 暫離, or voted out) — the first to tap takes it
-    const take = this.room.vacant.map(v => `<button data-take="${v.seat}">接手 ${v.name.replace(/[<>&"]/g, '')}</button>`).join('');
-    this.el.innerHTML = `<div class="sp-head"><b>圍觀中</b><span>${this.room.watchCount || 1} 人在看${wait ? `・${wait} 秒後可再送` : ''}</span><button data-leave class="sp-leave">離開圍觀</button><button data-fold class="sp-fold" aria-label="${this.folded ? '展開' : '收起'}">${this.folded ? '▲' : '▼'}</button></div>${cam}${take ? `<div class="sp-take">${take}</div>` : ''}${this.folded ? '' : btns}`;
+    // (the seat's number too: a player's name and a character's can be the same)
+    const take = this.room.vacant.map(v => `<button data-take="${v.seat}">接手 ${v.seat + 1}P ${v.name.replace(/[<>&"]/g, '')}</button>`).join('');
+    const html = `<div class="sp-head"><b>圍觀中</b><span>${this.room.watchCount || 1} 人在看${wait ? `・${wait} 秒後可再送` : ''}</span><button data-leave class="sp-leave">離開圍觀</button><button data-fold class="sp-fold" aria-label="${this.folded ? '展開' : '收起'}">${this.folded ? '▲' : '▼'}</button></div>${cam}${take ? `<div class="sp-take">${take}</div>` : ''}${this.folded ? '' : btns}`;
+    // Redrawn every second: only when something changed, or a button under the finger is replaced between its press
+    // and release and the tap is lost (接手 was hard to tap in a game from a save, where its list is always there).
+    if (html !== this.html) { this.html = html; this.el.innerHTML = html; }
     this.el.classList.toggle('folded', this.folded);
   }
 }
