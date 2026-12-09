@@ -21,7 +21,7 @@ export function writeChangelog(root, dir) {
   const toTw = createRequire(import.meta.url)('opencc-js').Converter({ from: 'cn', to: 'tw' });
   const versions = [];
   let cur = null;
-  for (const line of readFileSync(src, 'utf8').split('\n')) {
+  for (const line of readFileSync(src, 'utf8').split(/\r?\n/)) { // (\r too: a Windows checkout)
     const h = /^##\s+(.+?)\s*$/.exec(line);
     if (h) { if (/尚未发布|尚未發布/.test(h[1])) { cur = null; continue; } cur = { title: toTw(plain(h[1])), lines: [] }; versions.push(cur); continue; }
     if (!cur) continue;
