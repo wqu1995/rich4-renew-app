@@ -122,6 +122,31 @@ describe('組隊', () => {
     for (const [i, n] of turns.entries()) if (!g.players[i].bankrupt) expect(n).toBeGreaterThan(10);
   });
 
+  it('1.4 co-op rules: 組隊 teammates are teammates for everything that spares one, the computers never aim at them', () => {
+    const g = makeGame([1, 2, 1, 2]);
+    expect(g.teamMode).toBe(true);
+    expect(g.coop).toBe(false);
+    expect(g.teammates(0, 2)).toBe(true);
+    expect(g.teammates(g.players[1], g.players[3])).toBe(true);
+    expect(g.teammates(0, 1)).toBe(false);
+    expect(g.smart.rival(g.players[1], g.players[3])).toBe(false);
+    expect(g.smart.rival(g.players[1], g.players[0])).toBe(true);
+    const solo = makeGame([undefined, undefined, undefined, undefined]);
+    expect(solo.teamMode).toBe(false);
+    expect(solo.teammates(0, 2)).toBe(false);
+  });
+
+  it('a teammate rescues a player who cannot pay (資金贈予), as in 協同作戰', () => {
+    const g = makeGame([1, 2, 1, 2], [false, false, false, false]);
+    g.players[0].cash = 0; g.players[0].bank = 0;
+    g.players[2].cash = 500000;
+    const { value } = run(g.rescue(g.players[0], 20000));
+    expect(value).toBeGreaterThanOrEqual(20000);
+    expect(g.players[0].cash).toBeGreaterThanOrEqual(20000);
+    const lone = makeGame([undefined, undefined, undefined, undefined], [false, false, false, false]);
+    expect(run(lone.rescue(lone.players[0], 20000)).value).toBe(0);
+  });
+
   it('a team game plays a long computer game through', () => {
     const g = makeGame([1, 2, 1, 2], [false, false, false, false]);
     const flow = g.run();
