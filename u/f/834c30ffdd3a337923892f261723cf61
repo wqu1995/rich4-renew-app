@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#0b3b40" />
+  <title>大富翁4 · 高清重製</title>
+  <script>
+    // A start that fails shows why instead of a black screen (the user's iPadOS 16.3 iPad, 2026-10-20): errors before
+    // the title screen appears are listed on the page, with the system's version, for a screenshot.
+    (function () {
+      var errs = [], shown = false;
+      function show(why) {
+        var app = document.getElementById('app');
+        if (started() && !why) return;
+        // top/left/right/bottom, not `inset` (Chrome 87): on an old TV WebView the box sat below the screen (issue #121)
+        var box = document.getElementById('boot-err') || document.createElement('pre');
+        box.id = 'boot-err';
+        box.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;margin:0;padding:24px;overflow:auto;background:#0b2427;color:#ffe14a;font:14px/1.5 -apple-system,monospace;white-space:pre-wrap';
+        box.textContent = '大富翁4 無法啟動，請截圖給開發者\n\n' + (why ? why + '\n\n' : '') + errs.join('\n\n') + '\n\n' + navigator.userAgent;
+        if (!box.parentNode) document.body.appendChild(box);
+        shown = true;
+      }
+      function started() { return !!document.querySelector('#app .title, #app .game, #app .boot, #app .error'); }
+      window.addEventListener('error', function (e) {
+        // a file the page could not load (a script, a stylesheet): which one (a player's PC after an in-game update,
+        // 2026-11-10, showed only 「error」 twice)
+        var t = e.target, file = t && t !== window && (t.src || t.href);
+        if (file && !started()) {
+          errs.push('缺少檔案：' + String(file).split('/').slice(-2).join('/'));
+          // On the PC: a downloaded version missing its own files goes back to the installed one at once (no three
+          // failed starts first); the in-game update offers it again later.
+          var up = window.rich4Desktop && window.rich4Desktop.update;
+          try {
+            if (up && up.remove && !sessionStorage.getItem('rich4.bootFallback')) {
+              sessionStorage.setItem('rich4.bootFallback', '1');
+              Promise.resolve(up.remove('current')).then(function () { location.reload(); }, function () {});
+              return;
+            }
+          } catch (x) { /* show it */ }
+        } else errs.push((e.message || 'error') + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno + ':' + e.colno : '') + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+        if (!started()) setTimeout(function () { if (!started()) show(); }, 1500);
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason; errs.push('promise: ' + (r && (r.stack || r.message) || r));
+        if (!started()) setTimeout(function () { if (!started()) show(); }, 1500);
+      });
+      setTimeout(function () { if (!started() && !shown) show('20 秒後畫面仍是空的'); }, 20000);
+    })();
+  </script>
+  <script type="module" crossorigin src="./assets/index-DllEXuwD.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-o9PRr_42.css">
+</head>
+<body>
+  <div id="app"></div>
+</body>
+</html>
