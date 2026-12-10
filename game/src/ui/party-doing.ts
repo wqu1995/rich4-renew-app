@@ -8,7 +8,7 @@ import type { Ask } from '../core/types';
 /** The toolbar's windows that do not touch the game: this phone says it opened one. */
 export const LOCAL_DOING: Readonly<Record<string, string>> = { info: '正在查看玩家資料', map: '正在看地圖', system: '正在調整設定', help: '正在看說明', save: '正在存檔' };
 
-const YESNO: Readonly<Record<string, string>> = { 'buy-land': '正在考慮買地', 'buy-facility': '正在考慮買設施', 'upgrade-land': '正在考慮加蓋', 'upgrade-facility': '正在考慮升級設施', liquidate: '正在考慮清算資產' };
+const YESNO: Readonly<Record<string, string>> = { 'buy-land': '正在考慮買地', 'buy-facility': '正在考慮買設施', 'upgrade-land': '正在考慮加蓋', 'upgrade-teammate-land': '正在考慮幫隊友加蓋', 'upgrade-facility': '正在考慮升級設施', liquidate: '正在考慮清算資產' };
 
 export function askDoing(s: Ask): string {
   if ((s.t as string) === 'casino') {

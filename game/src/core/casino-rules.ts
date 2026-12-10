@@ -718,7 +718,7 @@ export abstract class CasinoRules implements MapRules {
     const where = `${g.name(banker.id)}的${f.name}${HALL_NAMES[f.type] ?? '賭場'}`;
     const game = HALL_GAME[f.type] ?? 'roulette';
     if (f.tmpState >> 4 && f.tmpState & 0xf) { yield* g.say(undefined, `${where}查封中，今天不營業！`); return; }
-    if (banker.ally === p.id + 1) { yield* g.say(undefined, `與${g.name(banker.id)}同盟中，免賭！`); return; }
+    if (banker.ally === p.id + 1) { if (g.teamLine(banker, p)) yield* g.say(undefined, `與${g.name(banker.id)}同盟中，免賭！`); return; }
     this.visits += 1;
     const st = this.stats[p.id] ??= emptyStats();
     st.visits += 1;

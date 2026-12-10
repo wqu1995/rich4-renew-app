@@ -114,12 +114,15 @@ describe.skipIf(!have)('協同作戰 (GameSettings.coop)', () => {
   }, 120_000);
 
   it('the same game twice is the same step by step (lockstep), rescues and all', () => {
-    const a = play(game(0, 3)), b = play(game(0, 3));
+    // (the first of the games above with a rescue: 1.4.4's upgrades for a teammate change how the money goes)
+    const pick = ([[0, 3], [2, 11], [3, 7], [5, 21], [7, 2], [1, 9]] as const).find(([m, s]) => play(game(m, s)).rescues > 0);
+    expect(pick, 'a game with a rescue').toBeDefined();
+    const a = play(game(pick![0], pick![1])), b = play(game(pick![0], pick![1]));
     expect(a.rescues).toBeGreaterThan(0);
     expect(b.log).toEqual(a.log);
-  }, 60_000);
+  }, 120_000);
 
-  it('a teammate stopping on a lot, a hotel or a company pays nothing and builds nothing', () => {
+  it('a teammate stopping on a lot, a hotel or a company pays nothing (1.4.4: and is asked to build for the teammate)', () => {
     const g = game(2, 5);
     for (const p of g.players) { p.placed = true; p.whoPlays = p.human ? 1 : 2; }
     const [h0, h1, c2] = g.players;
@@ -130,8 +133,9 @@ describe.skipIf(!have)('協同作戰 (GameSettings.coop)', () => {
     const run = (f: Generator<Step, unknown, Answer>) => { for (let r = f.next(); !r.done; r = f.next(r.value && 'ask' in r.value ? autoAnswer(r.value) : undefined)) steps.push(r.value); };
     run(g.landOnLot(h0, land) as Generator<Step, unknown, Answer>);
     expect(steps.some(s => s.t === 'pay')).toBe(false);
-    expect(steps.some(s => s.t === 'say' && s.text.includes('是隊友，免收過路費'))).toBe(true);
-    expect(land.level).toBe(3);
+    // (the 「是隊友，免收」 line is said now and then only since 1.4.4, Game.teamLine)
+    expect(steps.some(s => 'ask' in s && s.t === 'yesno' && s.kind === 'upgrade-teammate-land')).toBe(true);
+    expect(land.level).toBe(3); // (answered no)
     expect(h0.cash).toBe(100_000);
     // the other side pays
     steps.length = 0; c2.cash = 100_000; g.current = c2.id;

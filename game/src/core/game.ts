@@ -1922,6 +1922,41 @@ export class Game {
       return;
     }
     yield* this.payToll(p, land);
+    yield* this.upgradeForTeammate(p, land);
+  }
+
+  /**
+   * 組隊 / 協同作戰 (the user 2026-12-10): on a teammate's lot (no toll there), the lander may pay to raise it a level for
+   * the teammate — the lot stays theirs, as do its tolls. As one's own upgrade, but asked with its own kind (自動買地
+   * never spends on another's lot) and a computer only when it keeps its reserve. Off in a room with an older phone.
+   */
+  private *upgradeForTeammate(p: Player, land: Land): Flow {
+    const owner = this.players[land.owner - 1];
+    if (!owner || owner.bankrupt || !this.teammates(p, owner) || !ruleOn(this.settings.level, 'team-upgrade')) return;
+    if (this.over || p.bankrupt || !p.whoPlays || p.sleepwalk || land.level >= 5 || land.chain) return;
+    const cost = land.perLevel * this.priceIndex;
+    if (cost > p.cash) return; // (only an offer: no word when it cannot be paid)
+    const yes = this.isHuman(p)
+      ? (yield ask({ t: 'yesno', p: p.id, kind: 'upgrade-teammate-land', text: `${land.name}是隊友${this.name(owner.id)}的地\n\n升級費用:${cost}元\n\n是否幫隊友升級？`, price: cost })) as boolean
+      : this.rules?.aiSpend?.(this, p, cost, 'build') ?? (this.smartAi(p) ? this.smart.wantsToBuild(p, cost) : this.aiCanAfford(p, cost));
+    if (!yes) return;
+    if (!(yield* this.rtStill(p, cost, () => (land.owner !== owner.id + 1 ? `${land.name}已經不是隊友的了` : land.level >= 5 ? '已經蓋到頂了' : null)))) return;
+    if (yield* this.investmentBlocked(p)) return;
+    p.cash -= cost;
+    land.level += 1;
+    yield { t: 'build', p: p.id, kind: 'land', id: land.id, level: land.level, cost };
+    yield* this.blessing(p, land.id + 2000);
+  }
+
+  /**
+   * Whether the 「免收」 line for a teammate is said this time (the user 2026-12-10: not every landing, now and then):
+   * about one in four, drawn from the day and the two players — not from the game's random stream, so the dice and
+   * every phone of a room stay the same. A 同盟卡 alliance outside 組隊 / 協同作戰 keeps its line every time.
+   */
+  teamLine(a: Player | number, b: Player | number): boolean {
+    const x = typeof a === 'number' ? a : a.id, y = typeof b === 'number' ? b : b.id;
+    if (!this.teammates(x, y)) return true;
+    return daySeed((this.rollSeed() ^ Math.imul(x + 1, 0x9e3779b1) ^ Math.imul(y + 1, 0x85ebca6b)) >>> 0, this.daysElapsed) % 4 === 0;
   }
 
   /** 城市決戰 (大富豪模式, core/finale.ts): tolls and facility fees ×2 every 20 days of it; 1 anywhere else. */
@@ -2019,8 +2054,11 @@ export class Game {
       : owner.sleep ? `${name}冬眠中，免收${fee}！`
       : owner.sleepwalk ? `${name}夢遊中，免收${fee}！`
       : null;
-    if (reason) { yield* this.say(undefined, reason); return false; }
-    return true;
+    // (組隊 / 協同作戰: a teammate's waiver said now and then only, teamLine)
+    const sealed = !!(tmpState >> 4 && tmpState & 0xf);
+    const quiet = !sealed && (owner.ally === this.current + 1 || this.teammates(owner, this.current)) && !this.teamLine(owner, this.current);
+    if (reason && !quiet) yield* this.say(undefined, reason);
+    return !reason;
   }
 
   /** Payer's god fcn_0041d709 (docs/rules/02 §3.5). */

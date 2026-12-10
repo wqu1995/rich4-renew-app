@@ -72,6 +72,9 @@ export const CHANGES: readonly Change[] = [
   // the user 2026-12-06 (派對模式 from a save, core/party-resume.ts): a computer not yet on the board (the first day)
   // could not be taken over — its first turn now asks the 'seat' question too (core/game.ts playerTurn)
   { id: 'seat-early', since: '1.4.3', name: '途中加入：還沒上場的電腦也能被接手' },
+  // the user 2026-12-10: on a teammate's lot (組隊, 協同作戰) the lander may pay to raise it a level for the teammate
+  // (core/game.ts upgradeForTeammate)
+  { id: 'team-upgrade', since: '1.4.4', name: '組隊・協同作戰：停在隊友的地上可以幫隊友加蓋' },
 ];
 
 /** Compares two versions part by part as numbers (1.0.1.5 < 1.2.0 < 1.2.10); a missing part is 0. */

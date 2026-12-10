@@ -990,7 +990,7 @@ export class Stocks {
     if (c.stockSlot < 12 && g.banned('stocks', c.stockSlot)) return;
     if (c.controller === p.id + 1) { const ship = g.rules?.companyShip?.(g, p, c); if (ship) yield* ship.boss(); else yield* this.controllerService(p, c); }
     // 協同作戰 (core/game.ts teammates): a teammate's company takes no fee
-    else if (c.controller && g.teammates(p, c.controller - 1)) { if (FEE_NAME[c.category]) yield* g.say(undefined, `${g.name(c.controller - 1)}是隊友，免付${FEE_NAME[c.category]}！`); }
+    else if (c.controller && g.teammates(p, c.controller - 1)) { if (FEE_NAME[c.category] && g.teamLine(p, c.controller - 1)) yield* g.say(undefined, `${g.name(c.controller - 1)}是隊友，免付${FEE_NAME[c.category]}！`); }
     else if (c.controller) yield* this.companyFee(p, c);
     if (g.over || !p.whoPlays || p.node !== at) return;   // (shipped off: no shares from there)
     yield* this.subscribe(p, c);
