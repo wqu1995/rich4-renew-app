@@ -23,7 +23,8 @@ import { audio } from './audio';
 import { COMPAT_FROM, together } from '../core/compat';
 import { latestText, manifestText, verifySig } from './update-sig';
 
-const SERVER = 'https://rich.areu.pro/u';
+// (a fork's build its own site, vite.config.ts RICH4_UPDATE_SERVER: an https address, no slash at the end)
+const SERVER = (typeof __UPDATE_SERVER__ === 'string' && /^https:\/\/[^\s]+[^/]$/.test(__UPDATE_SERVER__) ? __UPDATE_SERVER__ : '') || 'https://rich.areu.pro/u';
 const DIR = 'rich4-update';
 /** The running version (in a downloaded version: its own). */
 export const RUNNING = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0';
@@ -400,7 +401,7 @@ async function runUpdate(parent: HTMLElement, version: string): Promise<void> {
 }
 
 const INSTALLER = (v: string) => `新版本 v${v} 需要重新下載安裝包\n（存檔會保留）`;
-const DOWNLOAD_PAGE = 'https://github.com/iam567/rich4-renew-app/releases/latest';
+const DOWNLOAD_PAGE = (typeof __DOWNLOAD_PAGE__ === 'string' && /^https:\/\//.test(__DOWNLOAD_PAGE__) ? __DOWNLOAD_PAGE__ : '') || 'https://github.com/iam567/rich4-renew-app/releases/latest';
 function openDownloadPage() { window.open(DOWNLOAD_PAGE, '_blank'); }
 
 /** The title: a newer version is offered once per start (playing alone may stay on the old one). */

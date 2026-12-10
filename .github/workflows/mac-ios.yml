@@ -4,9 +4,9 @@
 # the default branch. The finished files are the run's artifacts.
 #
 # The art is not in git: it is taken from an official release of iam567/rich4-renew-app (its Windows zip carries the
-# same dist/assets as every other build), checked against that release's own checksum. The game's code is built with
-# its own update channel (RICH4_UPDATE_CHANNEL), so the official online updates are never offered and cannot replace
-# this build.
+# same dist/assets as every other build), checked against that release's own checksum. The game's code is built to
+# take its online updates from this fork's own update site (RICH4_UPDATE_SERVER, publish-update.yml) and to send
+# players to this fork's releases for a new installer, so the official updates never replace this build.
 name: Mac and iPad builds
 
 on:
@@ -24,7 +24,8 @@ permissions:
 env:
   ART_REPO: iam567/rich4-renew-app
   ART_RELEASE: ${{ inputs.art_release || 'v1.4.2' }}
-  UPDATE_CHANNEL: private-build
+  UPDATE_SERVER: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/u
+  DOWNLOAD_PAGE: https://github.com/${{ github.repository }}/releases/latest
 
 jobs:
   mac:
@@ -42,7 +43,8 @@ jobs:
         working-directory: game
         env:
           RICH4_NO_ASSETS: '1'
-          RICH4_UPDATE_CHANNEL: ${{ env.UPDATE_CHANNEL }}
+          RICH4_UPDATE_SERVER: ${{ env.UPDATE_SERVER }}
+          RICH4_DOWNLOAD_PAGE: ${{ env.DOWNLOAD_PAGE }}
         run: |
           npm ci
           npx tsc --noEmit
@@ -114,7 +116,8 @@ jobs:
         working-directory: game
         env:
           RICH4_NO_ASSETS: '1'
-          RICH4_UPDATE_CHANNEL: ${{ env.UPDATE_CHANNEL }}
+          RICH4_UPDATE_SERVER: ${{ env.UPDATE_SERVER }}
+          RICH4_DOWNLOAD_PAGE: ${{ env.DOWNLOAD_PAGE }}
         run: |
           npm ci
           npx tsc --noEmit

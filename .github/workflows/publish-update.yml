@@ -1,0 +1,62 @@
+# 在線更新 of this fork: puts the version in game/package.json on the fork's update site (GitHub Pages, the gh-pages
+# branch, under /u), where installed games (1.4.4 on) find it and download only what changed.
+#
+# Start it by pushing a tag `update-<version>` on the commit to publish (its package.json version raised, a CHANGELOG
+# entry for it: those lines are what players see). Only the game's code and data change this way: the art, and the
+# app's native part (game/desktop, ios, android), need a new installer (mac-ios.yml, the Windows zip), whose own
+# version goes on the site with game/scripts/publish-pages-update.mjs --base.
+name: Publish an in-game update
+
+on:
+  push:
+    tags: ['update-*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-site
+  cancel-in-progress: false
+
+env:
+  RICH4_UPDATE_SERVER: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/u
+  RICH4_DOWNLOAD_PAGE: https://github.com/${{ github.repository }}/releases/latest
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The update site (gh-pages)
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: site
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the game code
+        working-directory: game
+        env:
+          RICH4_NO_ASSETS: '1'
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vite build
+          node --input-type=module -e "
+          const { writeChangelog } = await import('./scripts/changelog.mjs');
+          console.log('changelog versions', writeChangelog(process.cwd(), 'dist'));
+          "
+          grep -q "$RICH4_UPDATE_SERVER" dist/assets/*.js
+      - name: Put the version on the update site
+        run: node game/scripts/publish-pages-update.mjs game/dist site
+      - name: Publish
+        working-directory: site
+        run: |
+          version="$(node -p "require('../game/package.json').version")"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m "In-game update v$version"
+          git push origin HEAD:gh-pages
