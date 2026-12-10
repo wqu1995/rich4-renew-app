@@ -1,0 +1,163 @@
+# The Mac app (.dmg) and the iPhone / iPad app (unsigned .ipa) of this fork, built on GitHub's macOS machines.
+#
+# Start it by pushing a tag `build-<anything>` (it builds that commit), or from the Actions tab once this file is on
+# the default branch. The finished files are the run's artifacts.
+#
+# The art is not in git: it is taken from an official release of iam567/rich4-renew-app (its Windows zip carries the
+# same dist/assets as every other build), checked against that release's own checksum. The game's code is built with
+# its own update channel (RICH4_UPDATE_CHANNEL), so the official online updates are never offered and cannot replace
+# this build.
+name: Mac and iPad builds
+
+on:
+  push:
+    tags: ['build-*']
+  workflow_dispatch:
+    inputs:
+      art_release:
+        description: Official release the art is taken from
+        default: v1.4.2
+
+permissions:
+  contents: read
+
+env:
+  ART_REPO: iam567/rich4-renew-app
+  ART_RELEASE: ${{ inputs.art_release || 'v1.4.2' }}
+  UPDATE_CHANNEL: private-build
+
+jobs:
+  mac:
+    name: Mac (.dmg, Intel + Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the game code
+        working-directory: game
+        env:
+          RICH4_NO_ASSETS: '1'
+          RICH4_UPDATE_CHANNEL: ${{ env.UPDATE_CHANNEL }}
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vite build
+      - name: Art from the official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          art="$RUNNER_TEMP/art"
+          gh release download "$ART_RELEASE" --repo "$ART_REPO" -p '*-windows.zip' -p '*-desktop.sha256' -D "$art"
+          cd "$art"
+          grep -- '-windows.zip' *-desktop.sha256 | shasum -a 256 -c -
+          unzip -q *-windows.zip 'Rich4/resources/dist/assets/*'
+          rm -f *-windows.zip
+          for d in audio ground hd maps orig; do mv "Rich4/resources/dist/assets/$d" "$GITHUB_WORKSPACE/game/dist/assets/"; done
+          cd / && rm -rf "$art"
+      - name: Changelog and update list
+        working-directory: game
+        run: |
+          node --input-type=module -e "
+          const { writeChangelog } = await import('./scripts/changelog.mjs');
+          console.log('changelog versions', writeChangelog(process.cwd(), 'dist'));
+          const { writeBase } = await import('./scripts/update-manifest.mjs');
+          const m = writeBase('dist'); console.log('update-base', m.version, Object.keys(m.files).length, 'files');
+          "
+          echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+          du -sh dist; df -h "$GITHUB_WORKSPACE"
+      - name: Mac app
+        working-directory: game/desktop
+        env:
+          RICH4_DIST: ${{ github.workspace }}/game/dist
+          RICH4_DESKTOP_OUT: ${{ runner.temp }}/mac
+        run: |
+          npm ci
+          npx electron-builder --config electron-builder.config.cjs --mac dir --universal
+          app="$(find "$RICH4_DESKTOP_OUT/mac-universal" -maxdepth 1 -name '*.app' | head -1)"
+          test -n "$app"
+          # ad-hoc signature (Apple Silicon runs nothing unsigned); no Apple developer ID, so no notarization
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          stage="$RUNNER_TEMP/dmg"
+          mkdir -p "$stage" "$GITHUB_WORKSPACE/out"
+          mv "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          rm -rf "$RICH4_DESKTOP_OUT"
+          df -h "$GITHUB_WORKSPACE"
+          hdiutil create -volname '大富翁4' -srcfolder "$stage" -ov -format UDZO "$GITHUB_WORKSPACE/out/rich4-$VERSION-mac.dmg"
+          rm -rf "$stage"
+          cd "$GITHUB_WORKSPACE/out" && shasum -a 256 *.dmg | tee "rich4-$VERSION-mac.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rich4-${{ env.VERSION }}-mac
+          path: out/
+          compression-level: 0
+          retention-days: 30
+
+  ios:
+    name: iPhone / iPad (unsigned .ipa)
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the game code
+        working-directory: game
+        env:
+          RICH4_NO_ASSETS: '1'
+          RICH4_UPDATE_CHANNEL: ${{ env.UPDATE_CHANNEL }}
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vite build
+      - name: Art from the official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          art="$RUNNER_TEMP/art"
+          gh release download "$ART_RELEASE" --repo "$ART_REPO" -p '*-windows.zip' -p '*-desktop.sha256' -D "$art"
+          cd "$art"
+          grep -- '-windows.zip' *-desktop.sha256 | shasum -a 256 -c -
+          unzip -q *-windows.zip 'Rich4/resources/dist/assets/*'
+          rm -f *-windows.zip
+          for d in audio ground hd maps orig; do mv "Rich4/resources/dist/assets/$d" "$GITHUB_WORKSPACE/game/dist/assets/"; done
+          cd / && rm -rf "$art"
+      - name: Changelog and update list
+        working-directory: game
+        run: |
+          node --input-type=module -e "
+          const { writeChangelog } = await import('./scripts/changelog.mjs');
+          console.log('changelog versions', writeChangelog(process.cwd(), 'dist'));
+          const { writeBase } = await import('./scripts/update-manifest.mjs');
+          const m = writeBase('dist'); console.log('update-base', m.version, Object.keys(m.files).length, 'files');
+          "
+          echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+      - name: iPhone / iPad app
+        working-directory: game
+        run: |
+          xcodebuild -version
+          npx cap sync ios
+          # the dist is in the app now: the copy here is not needed any more
+          rm -rf dist
+          derived="$RUNNER_TEMP/ipa-build"
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= build -quiet
+          stage="$RUNNER_TEMP/ipa"
+          mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/out"
+          mv "$derived/Build/Products/Release-iphoneos/App.app" "$stage/Payload/App.app"
+          rm -rf "$derived"
+          (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/out/rich4-$VERSION-unsigned.ipa" Payload)
+          rm -rf "$stage"
+          cd "$GITHUB_WORKSPACE/out" && shasum -a 256 *.ipa | tee "rich4-$VERSION-ios.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rich4-${{ env.VERSION }}-ios
+          path: out/
+          compression-level: 0
+          retention-days: 30
