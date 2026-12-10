@@ -29,7 +29,9 @@ env:
 jobs:
   mac:
     name: Mac (.dmg, Intel + Apple Silicon)
-    runs-on: macos-15
+    # (Intel machines: the Apple Silicon ones were too busy to start a job at all, 2026-12-10;
+    # the app is still built for both)
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +101,9 @@ jobs:
 
   ios:
     name: iPhone / iPad (unsigned .ipa)
-    runs-on: macos-15
+    # (Intel machines: the Apple Silicon ones were too busy to start a job at all, 2026-12-10;
+    # the app is still built for both)
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
