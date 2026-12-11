@@ -159,6 +159,9 @@ jobs:
           mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/out"
           mv "$derived/Build/Products/Release-iphoneos/App.app" "$stage/Payload/App.app"
           rm -rf "$derived"
+          # Apple refuses a non-Latin App ID name, which SideStore and AltStore take from
+          # CFBundleDisplayName: Info.plist says Rich4, and Chinese iPads still show 大富翁4
+          cp -R ios/App/App/zh*.lproj "$stage/Payload/App.app/"
           (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/out/rich4-$VERSION-unsigned.ipa" Payload)
           rm -rf "$stage"
           cd "$GITHUB_WORKSPACE/out" && shasum -a 256 *.ipa | tee "rich4-$VERSION-ios.sha256"
